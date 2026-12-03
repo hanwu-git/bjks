@@ -53,6 +53,10 @@ enum RowAction {
     OpenFile(String),
     OpenFolder(String),
     SearchIn(String),
+    /// 在资源管理器中定位（打开所在目录并高亮该条目）
+    Locate(String),
+    /// 请求删除（仅设置待确认路径，由确认弹窗二次把关后才真正移入回收站）
+    Delete(String),
 }
 
 /// 规范化目录范围路径：统一以 `\` 结尾（前缀匹配防误伤，如 C:\Users 不误匹配 C:\Users2）
@@ -133,6 +137,10 @@ pub struct BjksApp {
     /// 已忽略更新提示的版本号（持久化在配置里，同版本号重启后也不再提示）
     pub ignored_update: String,
 
+    // 删除确认弹窗：待删除路径 / 上次删除失败原因
+    pub delete_pending: Option<String>,
+    pub delete_error: Option<String>,
+
     // 窗口尺寸节流写回（points）
     pending_size: Option<(f32, f32, Instant)>,
 }
@@ -212,6 +220,8 @@ impl BjksApp {
             update_available: crate::update::start_delayed_check(ctx.clone()),
             update_dismissed: false,
             ignored_update: config.ignored_update.clone(),
+            delete_pending: None,
+            delete_error: None,
             pending_size: None,
         }
     }
@@ -946,6 +956,14 @@ impl BjksApp {
                                 }
                             }
                         }
+                        RowAction::Locate(p) => {
+                            service::locate_in_explorer(&p);
+                        }
+                        RowAction::Delete(p) => {
+                            // 不立即删除：转入确认弹窗，用户点「删除」后才移入回收站
+                            self.delete_pending = Some(p);
+                            self.delete_error = None;
+                        }
                     }
                 }
                 // 列宽变化：更新并标记待保存
@@ -1096,7 +1114,8 @@ fn row_interaction(
             ui.close();
         }
         if ui.button("打开所在目录").clicked() {
-            actions.push(RowAction::OpenFolder(entry.path.to_string()));
+            // 用 explorer /select 定位并高亮该条目（文件、目录均可）
+            actions.push(RowAction::Locate(entry.path.to_string()));
             ui.close();
         }
         if entry.is_dir && ui.button("在此目录中搜索").clicked() {
@@ -1105,6 +1124,11 @@ fn row_interaction(
         }
         if ui.button("复制路径").clicked() {
             ui.ctx().copy_text(entry.path.to_string());
+            ui.close();
+        }
+        if ui.button("删除文件…").clicked() {
+            // 仅收集动作；真正删除在确认弹窗二次确认后执行
+            actions.push(RowAction::Delete(entry.path.to_string()));
             ui.close();
         }
     });
@@ -1265,6 +1289,7 @@ impl egui_software_backend::App for BjksApp {
         self.about_window(&ctx);
         self.readme_window(&ctx);
         self.update_window(&ctx);
+        self.delete_confirm_window(&ctx);
     }
 
     fn on_close_requested(&mut self, ctx: &egui::Context) -> bool {

@@ -145,4 +145,68 @@ impl BjksApp {
                 });
             });
     }
+
+    /// 删除确认弹窗：右键「删除文件…」后二次确认，确认后移入回收站
+    pub fn delete_confirm_window(&mut self, ctx: &egui::Context) {
+        let Some(path) = self.delete_pending.clone() else {
+            return;
+        };
+        let c = theme::theme_colors(self.theme_id);
+        let mut do_delete = false;
+        let mut cancel = false;
+
+        egui::Window::new(RichText::new("删除确认").strong())
+            .resizable(false)
+            .collapsible(false)
+            .pivot(egui::Align2::CENTER_CENTER)
+            .default_pos(ctx.viewport_rect().center())
+            .show(ctx, |ui| {
+                ui.label(RichText::new("确定要将以下文件移入回收站吗？").strong());
+                ui.label(
+                    RichText::new("文件将从搜索结果中移除，可随时在回收站恢复。")
+                        .size(12.0)
+                        .color(c.text_sec),
+                );
+                ui.add_space(4.0);
+                // 完整路径：可选中复制，过长时换行
+                ui.add(egui::Label::new(RichText::new(&path).size(12.0)).wrap());
+                if let Some(err) = &self.delete_error {
+                    ui.add_space(4.0);
+                    ui.label(RichText::new(format!("删除失败：{}", err)).color(c.danger));
+                }
+                ui.add_space(6.0);
+                ui.separator();
+                ui.horizontal(|ui| {
+                    if ui
+                        .add(egui::Button::new(RichText::new("删除").color(c.primary_text)).fill(c.primary))
+                        .clicked()
+                    {
+                        do_delete = true;
+                    }
+                    if ui.button("取消").clicked() {
+                        cancel = true;
+                    }
+                });
+            });
+
+        if do_delete {
+            match service::delete_to_recycle_bin(&path) {
+                Ok(()) => {
+                    app_log(&format!("已移入回收站：{}", path));
+                    // 从当前结果集中移除该条（USN 自动更新也会同步索引）
+                    self.results.retain(|e| e.path.as_ref() != path.as_str());
+                    self.total = self.total.saturating_sub(1);
+                    self.selected = None;
+                    self.delete_pending = None;
+                }
+                Err(e) => {
+                    app_log(&format!("删除失败：{}（{}）", path, e));
+                    // 保留弹窗并显示错误，让用户可重试或取消
+                    self.delete_error = Some(e);
+                }
+            }
+        } else if cancel {
+            self.delete_pending = None;
+        }
+    }
 }

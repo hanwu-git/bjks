@@ -138,6 +138,50 @@ pub fn open_folder(path: &str) -> bool {
     Command::new("explorer").arg(&folder).spawn().is_ok()
 }
 
+/// 打开资源管理器并定位选中指定文件/目录（explorer /select）
+pub fn locate_in_explorer(path: &str) -> bool {
+    Command::new("explorer")
+        .arg(format!("/select,{}", path))
+        .spawn()
+        .is_ok()
+}
+
+/// 将文件/目录移入回收站（SHFileOperationW + FOF_ALLOWUNDO，可从回收站恢复）
+/// 失败返回错误描述；不弹任何系统对话框（静默标志）
+pub fn delete_to_recycle_bin(path: &str) -> Result<(), String> {
+    use windows_sys::Win32::UI::Shell::{
+        SHFileOperationW, FO_DELETE, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT,
+        SHFILEOPSTRUCTW,
+    };
+
+    if path.is_empty() {
+        return Err("路径为空".to_string());
+    }
+    // pFrom 要求以双 NUL 结尾（UTF-16）
+    let mut from: Vec<u16> = path.encode_utf16().collect();
+    from.push(0);
+    from.push(0);
+
+    let mut op = SHFILEOPSTRUCTW {
+        hwnd: 0,
+        wFunc: FO_DELETE,
+        pFrom: from.as_ptr(),
+        pTo: std::ptr::null(),
+        fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI) as u16,
+        fAnyOperationsAborted: 0,
+        hNameMappings: std::ptr::null_mut(),
+        lpszProgressTitle: std::ptr::null(),
+    };
+    let code = unsafe { SHFileOperationW(&mut op) };
+    if code != 0 {
+        return Err(format!("系统删除操作失败（错误码 {}）", code));
+    }
+    if op.fAnyOperationsAborted != 0 {
+        return Err("删除操作被用户取消".to_string());
+    }
+    Ok(())
+}
+
 /// 列出当前可访问的盘符（形如 "C:"），供设置界面选择参与索引的盘
 pub fn list_volumes() -> Vec<String> {
     crate::indexer::list_available_drives()
@@ -246,5 +290,19 @@ mod tests {
         let s = format_datetime(1704067200);
         assert!(s.starts_with("2024-01-01 08:"), "北京时间输出: {}", s);
         assert_eq!(format_datetime(0), "");
+    }
+
+    #[test]
+    fn test_delete_to_recycle_bin() {
+        // 创建临时文件并移入回收站（真实系统调用，文件可在回收站恢复）
+        let path = std::env::temp_dir().join("bjks_recycle_test_file.txt");
+        std::fs::write(&path, "test").expect("创建临时文件失败");
+
+        delete_to_recycle_bin(path.to_str().expect("路径非法")).expect("回收站删除失败");
+        assert!(!path.exists(), "文件应已被移入回收站");
+
+        // 不存在的路径：SHFileOperation 返回非 0，应报错而非静默成功
+        let r = delete_to_recycle_bin("Z:\\__bjks_no_such_file__.tmp");
+        assert!(r.is_err(), "不存在的路径应返回错误");
     }
 }

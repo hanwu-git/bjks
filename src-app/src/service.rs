@@ -139,11 +139,20 @@ pub fn open_folder(path: &str) -> bool {
 }
 
 /// 打开资源管理器并定位选中指定文件/目录（explorer /select）
+/// 注意：必须用 raw_arg 手工构造 `/select,"路径"` —— 标准 .arg() 会给含空格的
+/// 整个参数加引号变成 "/select,C:\a b\c.txt"，explorer 无法识别其中的
+/// /select 标志，会忽略参数并打开默认的「文档」视图。
 pub fn locate_in_explorer(path: &str) -> bool {
+    use std::os::windows::process::CommandExt;
     Command::new("explorer")
-        .arg(format!("/select,{}", path))
+        .raw_arg(build_select_arg(path))
         .spawn()
         .is_ok()
+}
+
+/// 构造 explorer /select 的原始命令行参数（含空格路径必须整体引号包裹）
+fn build_select_arg(path: &str) -> String {
+    format!("/select,\"{}\"", path)
 }
 
 /// 将文件/目录移入回收站（SHFileOperationW + FOF_ALLOWUNDO，可从回收站恢复）
@@ -282,6 +291,19 @@ mod tests {
         assert_eq!(format_size(1024), "1 KB");
         assert_eq!(format_size(1536), "1.5 KB");
         assert_eq!(format_size(1048576), "1 MB");
+    }
+
+    #[test]
+    fn test_build_select_arg() {
+        // explorer /select 的官方语法：路径无论是否含空格都必须整体引号包裹
+        assert_eq!(
+            build_select_arg(r"C:\a b\c.txt"),
+            r#"/select,"C:\a b\c.txt""#
+        );
+        assert_eq!(
+            build_select_arg(r"C:\x\y.txt"),
+            r#"/select,"C:\x\y.txt""#
+        );
     }
 
     #[test]

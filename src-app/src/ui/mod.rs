@@ -48,6 +48,20 @@ fn type_ext_query(i: usize) -> &'static str {
     }
 }
 
+/// 默认排序：修改时间倒序（最新在最上），时间相同按名称正序
+fn default_sort_orders() -> Vec<SortOrder> {
+    vec![
+        SortOrder {
+            field: SortField::Modified,
+            asc: false,
+        },
+        SortOrder {
+            field: SortField::Name,
+            asc: true,
+        },
+    ]
+}
+
 /// 行操作动作（帧内收集，帧末执行，避免借用冲突）
 enum RowAction {
     OpenFile(String),
@@ -182,10 +196,7 @@ impl BjksApp {
             ext_input: String::new(),
             ext_type: TYPE_ALL,
             prev_ext_type: TYPE_ALL,
-            sort_orders: vec![SortOrder {
-                field: SortField::Name,
-                asc: true,
-            }],
+            sort_orders: default_sort_orders(),
             results: Vec::new(),
             total: 0,
             query_time_ms: 0,
@@ -300,7 +311,7 @@ impl BjksApp {
     }
 
     fn reset_sort(&mut self) {
-        self.sort_orders.clear();
+        self.sort_orders = default_sort_orders();
         self.do_search();
     }
 
